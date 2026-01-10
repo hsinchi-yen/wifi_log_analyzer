@@ -87,11 +87,7 @@ def _is_excluded_by_name(filename: str) -> bool:
 
     # Requirement:
     # - Exclude dummy_dummy or any filename containing dummy
-    # - Exclude TERMINATED (and tolerate the common misspelling TERNINATED)
     if "DUMMY" in name_upper:
-        return True
-
-    if "TERMINATED" in name_upper or "TERNINATED" in name_upper:
         return True
 
     return False
@@ -108,6 +104,8 @@ def _try_parse_record_from_filename(filename: str) -> Optional[LogRecord]:
     time_raw = m.group("time")
     sn = m.group("sn")
     result = m.group("result").upper()
+    if result == "TERNINATED":
+        result = "TERMINATED"
 
     # Keep existing CSV behavior:
     # - LogRecord.mac maps to the CSV "SN" column
@@ -119,10 +117,7 @@ def _try_parse_record_from_filename(filename: str) -> Optional[LogRecord]:
     else:
         mac_field = m.group("mac")
 
-    if result not in {"PASS", "FAIL", "TERMINATED", "TERNINATED"}:
-        return None
-
-    if result in {"TERMINATED", "TERNINATED"}:
+    if result not in {"PASS", "FAIL", "TERMINATED"}:
         return None
 
     try:
@@ -163,6 +158,16 @@ def _ratio_text(count: int, total: int) -> str:
 
 def _default_browse_dir() -> str:
     return DEFAULT_DIR
+
+
+def _safe_name(text: str) -> str:
+    text = (text or "").strip() or "UNKNOWN"
+    return re.sub(r"[^A-Za-z0-9._-]+", "_", text)
+
+
+def _outfiles_dir_for(base_dir: str) -> Path:
+    base = Path(base_dir) if base_dir else Path(DEFAULT_DIR)
+    return base / "outfiles"
 
 def run_gui() -> int:
     try:
@@ -222,6 +227,7 @@ def run_gui() -> int:
             self.total_label.setStyleSheet("font-weight: bold; font-size: 16px; color: #2c3e50;")
             self.pass_label.setStyleSheet("font-weight: bold; font-size: 16px; color: #27ae60;")
             self.fail_label.setStyleSheet("font-weight: bold; font-size: 16px; color: #e74c3c;")
+            self.term_label.setStyleSheet("font-weight: bold; font-size: 16px; color: #8e44ad;")
 
         def init_ui(self):
             self.setWindowTitle(f"{APP_WINDOW_TITLE} - (v{APP_VERSION})")
@@ -405,12 +411,14 @@ def run_gui() -> int:
             self.total_label = QLabel("Total: 0")
             self.pass_label = QLabel("PASS: 0 (0.0%)")
             self.fail_label = QLabel("FAIL: 0 (0.0%)")
+            self.term_label = QLabel("TERMINATED: 0 (0.0%)")
 
             self._apply_result_styles()
 
             grid.addWidget(self.total_label, 2, 0)
             grid.addWidget(self.pass_label, 2, 1)
             grid.addWidget(self.fail_label, 3, 1)
+            grid.addWidget(self.term_label, 3, 0)
 
             return input_group
 
@@ -424,15 +432,10 @@ def run_gui() -> int:
             report_layout.addWidget(QLabel("Report Output Folder:"), 0, 0)
             self.report_dir_display = QLineEdit()
             self.report_dir_display.setReadOnly(True)
-            self.report_dir_display.setPlaceholderText("Select report output directory")
-            self.report_dir_display.setText(DEFAULT_DIR)
+            self.report_dir_display.setPlaceholderText("Auto: <Log Folder>\\outfiles")
+            self.report_dir_display.setText(os.path.join(DEFAULT_DIR, "outfiles"))
             self.report_dir_display.setMinimumHeight(32)
             report_layout.addWidget(self.report_dir_display, 0, 1)
-
-            browse_report_btn = QPushButton("Browse")
-            browse_report_btn.clicked.connect(self.on_browse_report_dir)
-            browse_report_btn.setStyleSheet(self._btn_style_gray())
-            report_layout.addWidget(browse_report_btn, 0, 2)
 
             self.report_btn = QPushButton("Report")
             self.report_btn.clicked.connect(self.on_report)
@@ -477,15 +480,10 @@ def run_gui() -> int:
             layout.addWidget(QLabel("Output Folder:"), 2, 0)
             self.sn_sort_output_dir = QLineEdit()
             self.sn_sort_output_dir.setReadOnly(True)
-            self.sn_sort_output_dir.setPlaceholderText("Where to write all_sn_in_order.csv + summary CSVs")
-            self.sn_sort_output_dir.setText(DEFAULT_DIR)
+            self.sn_sort_output_dir.setPlaceholderText("Auto: <Source Folder>\\outfiles")
+            self.sn_sort_output_dir.setText(os.path.join(DEFAULT_DIR, "outfiles"))
             self.sn_sort_output_dir.setMinimumHeight(32)
             layout.addWidget(self.sn_sort_output_dir, 2, 1)
-
-            browse_out_btn = QPushButton("Browse")
-            browse_out_btn.clicked.connect(self.on_browse_sn_sort_output_dir)
-            browse_out_btn.setStyleSheet(self._btn_style_gray())
-            layout.addWidget(browse_out_btn, 2, 2)
 
             self.sn_sort_btn = QPushButton("Generate CSVs")
             self.sn_sort_btn.clicked.connect(self.on_generate_sn_csvs)
@@ -506,24 +504,17 @@ def run_gui() -> int:
             folder = QFileDialog.getExistingDirectory(self, "Select Log Folder", initial_dir)
             if folder:
                 self.log_dir_display.setText(folder)
-
-        def on_browse_report_dir(self):
-            initial_dir = self.report_dir_display.text().strip() or _default_browse_dir()
-            folder = QFileDialog.getExistingDirectory(self, "Select Report Output Folder", initial_dir)
-            if folder:
-                self.report_dir_display.setText(folder)
+                out_dir = _outfiles_dir_for(folder)
+                self.report_dir_display.setText(os.path.normpath(str(out_dir)))
+                self.sn_sort_output_dir.setText(os.path.normpath(str(out_dir)))
 
         def on_browse_sn_sort_input_dir(self):
             initial_dir = self.sn_sort_input_dir.text().strip() or _default_browse_dir()
             folder = QFileDialog.getExistingDirectory(self, "Select Source Folder", initial_dir)
             if folder:
                 self.sn_sort_input_dir.setText(folder)
-
-        def on_browse_sn_sort_output_dir(self):
-            initial_dir = self.sn_sort_output_dir.text().strip() or _default_browse_dir()
-            folder = QFileDialog.getExistingDirectory(self, "Select Output Folder", initial_dir)
-            if folder:
-                self.sn_sort_output_dir.setText(folder)
+                out_dir = _outfiles_dir_for(folder)
+                self.sn_sort_output_dir.setText(os.path.normpath(str(out_dir)))
 
         def on_browse_sn_sort_input_csv(self):
             initial_dir = self.sn_sort_input_dir.text().strip() or _default_browse_dir()
@@ -541,23 +532,30 @@ def run_gui() -> int:
                 QMessageBox.warning(self, "SN CSV", "sort_filenames_to_csv.py is not available.")
                 return
 
-            out_dir = self.sn_sort_output_dir.text().strip()
-            if not out_dir or not os.path.isdir(out_dir):
-                QMessageBox.warning(self, "SN CSV", "Please select Output Folder first.")
-                return
+            base_dir = self.sn_sort_input_dir.text().strip() or self.log_dir_display.text().strip()
+            out_dir_path = _outfiles_dir_for(base_dir)
+            out_dir_path.mkdir(parents=True, exist_ok=True)
+            self.sn_sort_output_dir.setText(os.path.normpath(str(out_dir_path)))
 
             input_csv_text = self.sn_sort_input_csv.text().strip()
             input_dir_text = self.sn_sort_input_dir.text().strip()
 
+            production_name = (
+                self.production_name_input.text().strip()
+                or self.production_name_input.placeholderText().strip()
+                or "UNKNOWN"
+            )
+            pn_product_prefix = f"{_safe_name(production_name)}_"
+
             try:
-                output_dir = Path(out_dir)
+                output_dir = out_dir_path
                 if input_csv_text:
                     input_csv = Path(input_csv_text)
                     if not input_csv.exists() or not input_csv.is_file():
                         QMessageBox.warning(self, "SN CSV", f"Input CSV not found: {input_csv}")
                         return
 
-                    self._sn_csv.generate_reports_from_sn_in_order_csv(input_csv, output_dir)
+                    self._sn_csv.generate_reports_from_sn_in_order_csv(input_csv, output_dir, prefix=pn_product_prefix)
                     QMessageBox.information(
                         self,
                         "SN CSV",
@@ -584,15 +582,15 @@ def run_gui() -> int:
 
                 records.sort(key=self._sn_csv.sort_key)
 
-                all_csv_path = output_dir / "all_sn_in_order.csv"
+                all_csv_path = output_dir / f"{pn_product_prefix}all_sn_in_order.csv"
                 actual_all_csv = self._sn_csv.write_csv(records, all_csv_path)
 
                 # Generate additional report CSVs next to the full list.
-                self._sn_csv.generate_reports_from_sn_in_order_csv(actual_all_csv, output_dir)
+                self._sn_csv.generate_reports_from_sn_in_order_csv(actual_all_csv, output_dir, prefix=pn_product_prefix)
 
                 msg = (
                     "Generated SN CSVs.\n"
-                    f"all_sn_in_order.csv: {os.path.normpath(str(actual_all_csv))}\n"
+                    f"{pn_product_prefix}all_sn_in_order.csv: {os.path.normpath(str(actual_all_csv))}\n"
                     f"Output folder: {os.path.normpath(str(output_dir))}"
                 )
                 if skipped:
@@ -612,11 +610,13 @@ def run_gui() -> int:
 
             pass_count = sum(1 for r in deduped if r.result == "PASS")
             fail_count = sum(1 for r in deduped if r.result == "FAIL")
-            total = pass_count + fail_count
+            term_count = sum(1 for r in deduped if r.result == "TERMINATED")
+            total = pass_count + fail_count + term_count
 
             self.total_label.setText(f"Total: {total}")
             self.pass_label.setText(f"PASS: {pass_count} ({_ratio_text(pass_count, total)})")
             self.fail_label.setText(f"FAIL: {fail_count} ({_ratio_text(fail_count, total)})")
+            self.term_label.setText(f"TERMINATED: {term_count} ({_ratio_text(term_count, total)})")
 
             if not log_dir:
                 QMessageBox.warning(self, "Parse", "Please select Log Folder first.")
@@ -625,46 +625,49 @@ def run_gui() -> int:
             QMessageBox.information(
                 self,
                 "Parse",
-                f"Parse completed.\nTotal: {total}\nPASS: {pass_count}\nFAIL: {fail_count}",
+                f"Parse completed.\nTotal: {total}\nPASS: {pass_count}\nFAIL: {fail_count}\nTERMINATED: {term_count}",
             )
 
-        def on_report(self):
+            # One-click flow: after parsing, also generate output files into <Log Folder>\outfiles.
+            try:
+                self._generate_all_outputs_from_current_state()
+            except Exception as e:
+                QMessageBox.warning(self, "Parse", f"Parsed OK, but failed to generate outputs.\n{e}")
+
+        def _generate_all_outputs_from_current_state(self):
             if not self.records:
-                QMessageBox.warning(self, "Report", "No parsed records. Please click Parse first.")
                 return
 
-            out_dir = self.report_dir_display.text().strip()
-            if not out_dir or not os.path.isdir(out_dir):
-                QMessageBox.warning(self, "Report", "Please select Report Output Folder first.")
+            log_dir = self.log_dir_display.text().strip()
+            if not log_dir or not os.path.isdir(log_dir):
                 return
+
+            out_dir = _outfiles_dir_for(log_dir)
+            out_dir.mkdir(parents=True, exist_ok=True)
+            self.report_dir_display.setText(os.path.normpath(str(out_dir)))
 
             production_name = (
                 self.production_name_input.text().strip()
                 or self.production_name_input.placeholderText().strip()
                 or "UNKNOWN"
             )
-            safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", production_name)
+            safe_name = _safe_name(production_name)
             ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-            csv_path = os.path.join(out_dir, f"wifi_stress_report_{safe_name}_{ts}.csv")
-            txt_path = os.path.join(out_dir, f"wifi_stress_yield_{safe_name}_{ts}.txt")
 
-            try:
-                with open(csv_path, "w", newline="", encoding="utf-8-sig") as f:
-                    w = csv.writer(f)
-                    w.writerow(["Product", "Date", "Time", "SN", "MAC", "Result"])
-                    for r in sorted(self.records, key=lambda x: x.dt):
-                        # Per request: SN column shows the (long) MAC; MAC column shows the sequence/short code.
-                        w.writerow([production_name, r.test_date, r.test_time, r.mac, r.serial, r.result])
-            except OSError as e:
-                QMessageBox.critical(self, "Report", f"Failed to create report.\n{e}")
-                return
+            csv_path = out_dir / f"wifi_stress_report_{safe_name}_{ts}.csv"
+            txt_path = out_dir / f"wifi_stress_yield_{safe_name}_{ts}.txt"
 
-            # Generate a simple TXT yield report after CSV.
+            with open(csv_path, "w", newline="", encoding="utf-8-sig") as f:
+                w = csv.writer(f)
+                w.writerow(["Product", "Date", "Time", "SN", "MAC", "Result", "Filename"])
+                for r in sorted(self.records, key=lambda x: x.dt):
+                    w.writerow([production_name, r.test_date, r.test_time, r.mac, r.serial, r.result, r.filename])
+
             total = len(self.records)
             pass_count = sum(1 for r in self.records if r.result == "PASS")
             fail_count = sum(1 for r in self.records if r.result == "FAIL")
+            term_count = sum(1 for r in self.records if r.result == "TERMINATED")
 
-            # Test date: if logs are from a single day, show that day; otherwise show a range.
             dates = sorted({r.test_date for r in self.records})
             if not dates:
                 test_date_text = datetime.now().strftime("%Y-%m-%d")
@@ -680,60 +683,78 @@ def run_gui() -> int:
                     return "0.00%"
                 return f"{(count / total_count) * 100.0:.2f}%"
 
+            with open(txt_path, "w", encoding="utf-8") as f:
+                f.write("WiFi Yield Report\n")
+                f.write(f"Product: {production_name}\n")
+                f.write(f"Test Date: {test_date_text}\n")
+                f.write(f"Report Time: {report_time_text}\n")
+                f.write(f"Total Tests: {total}\n")
+                f.write(f"PASS Count: {pass_count}, PASS Rate: {_ratio_text_2(pass_count, total)}\n")
+                fail_including_terminated = fail_count + term_count
+                f.write(
+                    f"FAIL Count: {fail_including_terminated}, FAIL Rate: {_ratio_text_2(fail_including_terminated, total)}\n"
+                )
+                f.write(f"(FAIL-only) Count: {fail_count}, Rate: {_ratio_text_2(fail_count, total)}\n")
+                f.write(f"TERMINATED Count: {term_count}, TERMINATED Rate: {_ratio_text_2(term_count, total)}\n")
+
+                raw_source = self.raw_records if self.raw_records else self.records
+                by_sn: dict[str, List[LogRecord]] = {}
+                for r in raw_source:
+                    by_sn.setdefault(r.mac, []).append(r)
+
+                retest_items = [(sn, sorted(items, key=lambda x: x.dt)) for sn, items in by_sn.items() if len(items) > 1]
+                retest_items.sort(key=lambda x: x[0])
+
+                total_retests = sum(len(items) - 1 for _, items in retest_items)
+
+                f.write("\n")
+                f.write("Retest Details (grouped by SN)\n")
+                f.write(f"Total Retests (exclude final): {total_retests}\n")
+                if not retest_items:
+                    f.write("No retest records found.\n")
+                else:
+                    for sn, items in retest_items:
+                        results_seq = " -> ".join(
+                            f"{i.result}@{i.test_date} {i.test_time}" for i in items
+                        )
+                        f.write(
+                            f"SN: {sn}, Attempts: {len(items)}, Retests: {len(items) - 1}, Results: {results_seq}\n"
+                        )
+
+            # Also generate SN-order CSVs into outfiles (if helper exists and input folder looks valid).
+            if self._csv_sorter_available:
+                input_dir = Path(log_dir)
+                production_name = (
+                    self.production_name_input.text().strip()
+                    or self.production_name_input.placeholderText().strip()
+                    or "UNKNOWN"
+                )
+                pn_product_prefix = f"{_safe_name(production_name)}_"
+
+                records: list = []
+                for file_path in self._sn_csv.iter_txt_files(input_dir):
+                    rec = self._sn_csv.parse_filename(file_path)
+                    if rec is None:
+                        continue
+                    records.append(rec)
+
+                records.sort(key=self._sn_csv.sort_key)
+                all_csv_path = out_dir / f"{pn_product_prefix}all_sn_in_order.csv"
+                actual_all_csv = self._sn_csv.write_csv(records, all_csv_path)
+                self._sn_csv.generate_reports_from_sn_in_order_csv(actual_all_csv, out_dir, prefix=pn_product_prefix)
+
+        def on_report(self):
             try:
-                with open(txt_path, "w", encoding="utf-8") as f:
-                    f.write("WiFi Yield Report\n")
-                    f.write(f"Product: {production_name}\n")
-                    f.write(f"Test Date: {test_date_text}\n")
-                    f.write(f"Report Time: {report_time_text}\n")
-                    f.write(f"Total Tests: {total}\n")
-                    f.write(f"PASS Count: {pass_count}, PASS Rate: {_ratio_text_2(pass_count, total)}\n")
-                    f.write(f"FAIL Count: {fail_count}, FAIL Rate: {_ratio_text_2(fail_count, total)}\n")
-
-                    # Retest details: if a SN appears multiple times in raw logs, it indicates retest.
-                    # "Retest count" excludes the last (final) test: retests = attempts - 1.
-                    raw_source = self.raw_records if self.raw_records else self.records
-                    by_sn: dict[str, List[LogRecord]] = {}
-                    for r in raw_source:
-                        by_sn.setdefault(r.mac, []).append(r)
-
-                    retest_items = [(sn, sorted(items, key=lambda x: x.dt)) for sn, items in by_sn.items() if len(items) > 1]
-                    retest_items.sort(key=lambda x: x[0])
-
-                    total_retests = sum(len(items) - 1 for _, items in retest_items)
-
-                    f.write("\n")
-                    f.write("Retest Details (grouped by SN)\n")
-                    f.write(f"Total Retests (exclude final): {total_retests}\n")
-                    if not retest_items:
-                        f.write("No retest records found.\n")
-                    else:
-                        for sn, items in retest_items:
-                            results_seq = " -> ".join(
-                                f"{i.result}@{i.test_date} {i.test_time}" for i in items
-                            )
-                            f.write(
-                                f"SN: {sn}, Attempts: {len(items)}, Retests: {len(items) - 1}, Results: {results_seq}\n"
-                            )
-            except OSError as e:
-                QMessageBox.warning(
-                    self,
-                    "Report",
-                    "CSV generated, but failed to create TXT summary.\n" + str(e),
-                )
-                QMessageBox.information(
-                    self,
-                    "Report",
-                    "Report generated.\n" f"CSV: {os.path.normpath(csv_path)}",
-                )
+                self._generate_all_outputs_from_current_state()
+            except Exception as e:
+                QMessageBox.critical(self, "Report", f"Failed to generate outputs.\n{e}")
                 return
 
+            out_dir = self.report_dir_display.text().strip()
             QMessageBox.information(
                 self,
                 "Report",
-                "Report generated.\n"
-                f"CSV: {os.path.normpath(csv_path)}\n"
-                f"TXT: {os.path.normpath(txt_path)}",
+                "Outputs generated in outfiles folder.\n" f"Output: {os.path.normpath(out_dir)}",
             )
 
     import sys

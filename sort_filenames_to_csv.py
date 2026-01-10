@@ -174,7 +174,7 @@ def write_csv_terminated(records: Iterable[Record], has_pass: set[str], has_fail
         print(f"WARNING: Could not write {output_csv.name} (file in use). Wrote: {actual_path.name}")
 
 
-def generate_reports_from_sn_in_order_csv(input_csv: Path, output_dir: Path) -> None:
+def generate_reports_from_sn_in_order_csv(input_csv: Path, output_dir: Path, prefix: str = "") -> None:
     records = read_sorted_csv(input_csv)
 
     has_pass: set[str] = {r.sn for r in records if r.result.upper() == "PASS" and r.sn}
@@ -190,10 +190,16 @@ def generate_reports_from_sn_in_order_csv(input_csv: Path, output_dir: Path) -> 
     term_sorted = sorted(term_latest, key=lambda r: sort_key_sn_only(r.sn))
     overall_sorted = sorted(overall_latest, key=lambda r: sort_key_sn_only(r.sn))
 
-    write_csv_records(pass_sorted, output_dir / "sn_pass_latest.csv")
-    write_csv_records(fail_sorted, output_dir / "sn_fail_latest.csv")
-    write_csv_terminated(term_sorted, has_pass=has_pass, has_fail=has_fail, output_csv=output_dir / "sn_terminated_latest.csv")
-    write_csv_records(overall_sorted, output_dir / "sn_overall_latest.csv")
+    prefix = prefix or ""
+    write_csv_records(pass_sorted, output_dir / f"{prefix}sn_pass_latest.csv")
+    write_csv_records(fail_sorted, output_dir / f"{prefix}sn_fail_latest.csv")
+    write_csv_terminated(
+        term_sorted,
+        has_pass=has_pass,
+        has_fail=has_fail,
+        output_csv=output_dir / f"{prefix}sn_terminated_latest.csv",
+    )
+    write_csv_records(overall_sorted, output_dir / f"{prefix}sn_overall_latest.csv")
 
 
 def write_csv(records: list[Record], output_csv: Path) -> Path:

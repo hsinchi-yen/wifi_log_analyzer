@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyd
+*.so
+*.egg-info/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# PyInstaller build outputs
+build/
+dist/
+
+# OS junk
+[Dd]esktop.ini
+Thumbs.db
+
+# Editor
+.vscode/
+
+# Logs
+*.log
