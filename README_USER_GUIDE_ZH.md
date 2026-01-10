@@ -2,6 +2,40 @@
 
 版本：對應程式內 `APP_VERSION` 顯示版本（建議與 exe 同步發佈）
 
+## 0. 3 分鐘快速 SOP（少 log / 異常 log 快速判斷）
+
+目標：用最短時間判斷「是否少 log（缺號/漏檔）」以及「是否有異常結果（FAIL/TERMINATED）」並輸出可回報附件。
+
+### A) 一鍵產出所有報表（建議每次都用這個）
+1. 開啟 UI → `Log Folder` 點 `Browse` → 選擇 log 資料夾
+2. 直接按 `Report/CSV`
+3. 按 `Open outfiles` 開啟輸出資料夾：`<Log Folder>\outfiles\`
+
+### B) 先看 3 個關鍵檔（快速判斷）
+
+1) `{PN_}sn_sequence_check.txt`（少 log / 跳號）
+- 看 `Missing SN count`
+  - `0`：SN 連續（報告會寫 `SN為正常連續`）
+  - `>0`：代表在 **SN 數值 min~max** 的範圍內有缺號，優先判定「少 log / 漏測 / 檔案缺失」
+- 看 `Missing SN (by range)`：缺號區間（最適合現場快速讀）
+
+2) `wifi_stress_yield_*.txt`（良率與 TERMINATED）
+- 看 `FAIL Count`（口徑是 `FAIL + TERMINATED`）
+- 看 `TERMINATED Rate`：若突然偏高，通常代表 station/流程中斷或 DUT 掉線等異常
+- 看 `Retest Details`：同一 SN 多次測試時，追查重測序列
+
+3) `wifi_stress_report_*.csv`（逐筆對應到檔名）
+- 想找「哪個 SN/時間點出問題」：用 Excel 篩 `Result=FAIL` 或 `Result=TERMINATED`
+- 想找「缺的 SN 是不是沒檔」：回到原 Log Folder 搜尋該 SN（例如搜尋 `SN0123`）
+
+### C) 現場回報建議（最小附件）
+回報「少 log / 異常 log」時，建議打包提供 outfiles 內：
+- `wifi_stress_yield_*.txt`
+- `wifi_stress_report_*.csv`
+- `{PN_}sn_sequence_check.txt`
+
+（如有需要，再附整包 logs 或原始檔案清單）
+
 ## 1. 這個工具用來做什麼
 
 這個 UI 工具用來：
