@@ -613,9 +613,13 @@ def run_gui() -> int:
             term_count = sum(1 for r in deduped if r.result == "TERMINATED")
             total = pass_count + fail_count + term_count
 
+            fail_including_terminated = fail_count + term_count
+
             self.total_label.setText(f"Total: {total}")
             self.pass_label.setText(f"PASS: {pass_count} ({_ratio_text(pass_count, total)})")
-            self.fail_label.setText(f"FAIL: {fail_count} ({_ratio_text(fail_count, total)})")
+            self.fail_label.setText(
+                f"FAIL(+TERM): {fail_including_terminated} ({_ratio_text(fail_including_terminated, total)})"
+            )
             self.term_label.setText(f"TERMINATED: {term_count} ({_ratio_text(term_count, total)})")
 
             if not log_dir:
@@ -634,13 +638,13 @@ def run_gui() -> int:
             except Exception as e:
                 QMessageBox.warning(self, "Parse", f"Parsed OK, but failed to generate outputs.\n{e}")
 
-        def _generate_all_outputs_from_current_state(self):
+        def _generate_all_outputs_from_current_state(self) -> Path:
             if not self.records:
-                return
+                raise ValueError("No parsed records. Please click Parse first.")
 
             log_dir = self.log_dir_display.text().strip()
             if not log_dir or not os.path.isdir(log_dir):
-                return
+                raise ValueError("Please select Log Folder first.")
 
             out_dir = _outfiles_dir_for(log_dir)
             out_dir.mkdir(parents=True, exist_ok=True)
@@ -743,18 +747,23 @@ def run_gui() -> int:
                 actual_all_csv = self._sn_csv.write_csv(records, all_csv_path)
                 self._sn_csv.generate_reports_from_sn_in_order_csv(actual_all_csv, out_dir, prefix=pn_product_prefix)
 
+            return out_dir
+
         def on_report(self):
+            if not self.records:
+                QMessageBox.warning(self, "Report", "No parsed records. Please click Parse first.")
+                return
+
             try:
-                self._generate_all_outputs_from_current_state()
+                out_dir = self._generate_all_outputs_from_current_state()
             except Exception as e:
                 QMessageBox.critical(self, "Report", f"Failed to generate outputs.\n{e}")
                 return
 
-            out_dir = self.report_dir_display.text().strip()
             QMessageBox.information(
                 self,
                 "Report",
-                "Outputs generated in outfiles folder.\n" f"Output: {os.path.normpath(out_dir)}",
+                "Outputs generated in outfiles folder.\n" f"Output: {os.path.normpath(str(out_dir))}",
             )
 
     import sys
