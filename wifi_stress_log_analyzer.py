@@ -165,6 +165,143 @@ def _safe_name(text: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "_", text)
 
 
+_SN_TOKEN_RE = re.compile(r"^(?P<prefix>\D*?)(?P<num>\d+)(?P<suffix>\D*)$")
+
+
+def _try_parse_sn_token(sn_text: str) -> Optional[Tuple[str, int, int, str]]:
+    """Return (prefix, number, width, suffix) if sn_text contains a numeric token."""
+    sn_text = (sn_text or "").strip()
+    if not sn_text:
+        return None
+
+    m = _SN_TOKEN_RE.match(sn_text)
+    if not m:
+        return None
+
+    num_text = m.group("num")
+    try:
+        num = int(num_text)
+    except ValueError:
+        return None
+
+    return m.group("prefix"), num, len(num_text), m.group("suffix")
+
+
+def _format_missing_ranges(nums: List[int], prefix: str, width: int, suffix: str) -> List[str]:
+    if not nums:
+        return []
+
+    nums_sorted = sorted(set(nums))
+    ranges: List[Tuple[int, int]] = []
+    start = prev = nums_sorted[0]
+    for n in nums_sorted[1:]:
+        if n == prev + 1:
+            prev = n
+            continue
+        ranges.append((start, prev))
+        start = prev = n
+    ranges.append((start, prev))
+
+    def fmt(n: int) -> str:
+        if width > 0:
+            return f"{prefix}{n:0{width}d}{suffix}"
+        return f"{prefix}{n}{suffix}"
+
+    out: List[str] = []
+    for a, b in ranges:
+        if a == b:
+            out.append(fmt(a))
+        else:
+            out.append(f"{fmt(a)} ~ {fmt(b)}")
+    return out
+
+
+def _write_sn_sequence_check(
+    out_dir: Path,
+    pn_product_prefix: str,
+    raw_source_dir: str,
+    records: List[LogRecord],
+) -> Optional[Path]:
+    """Write SN sequence continuity report into outfiles.
+
+    Rule: within the range from first record to last record (by datetime),
+    list missing SNs; if none missing, write 'SN為正常連續'.
+    """
+    if not records:
+        return None
+
+    parsed: List[Tuple[datetime, str, str, int, int, str]] = []
+    for r in records:
+        tok = _try_parse_sn_token(r.mac)
+        if tok is None:
+            continue
+        prefix, num, width, suffix = tok
+        parsed.append((r.dt, r.mac, prefix, num, width, suffix))
+
+    path = out_dir / f"{pn_product_prefix}sn_sequence_check.txt"
+    report_time_text = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    if len(parsed) < 2:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("SN Sequence Check\n")
+            f.write(f"Report Time: {report_time_text}\n")
+            f.write(f"Source Folder: {os.path.normpath(raw_source_dir)}\n")
+            f.write("\n")
+            f.write("Not enough numeric SN records to analyze.\n")
+        return path
+
+    parsed.sort(key=lambda x: x[0])
+    first_dt, first_sn_text, first_prefix, first_num, first_width, first_suffix = parsed[0]
+    last_dt, last_sn_text, last_prefix, last_num, last_width, last_suffix = parsed[-1]
+
+    common_prefix = first_prefix if all(p[2] == first_prefix for p in parsed) else ""
+    common_suffix = first_suffix if all(p[5] == first_suffix for p in parsed) else ""
+    common_width = max((p[4] for p in parsed), default=0)
+
+    start_num = first_num
+    end_num = last_num
+    if start_num > end_num:
+        start_num, end_num = end_num, start_num
+        first_dt, last_dt = last_dt, first_dt
+        first_sn_text, last_sn_text = last_sn_text, first_sn_text
+
+    present_nums = {p[3] for p in parsed}
+    expected_nums = list(range(start_num, end_num + 1))
+    missing_nums = [n for n in expected_nums if n not in present_nums]
+
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("SN Sequence Check\n")
+        f.write(f"Report Time: {report_time_text}\n")
+        f.write(f"Source Folder: {os.path.normpath(raw_source_dir)}\n")
+        f.write("\n")
+        f.write(f"First Record: {first_dt.strftime('%Y-%m-%d %H:%M:%S')}  SN={first_sn_text}\n")
+        f.write(f"Last Record : {last_dt.strftime('%Y-%m-%d %H:%M:%S')}  SN={last_sn_text}\n")
+        f.write(f"Range: {start_num} ~ {end_num}\n")
+        if common_prefix or common_suffix or common_width:
+            f.write(f"SN Format: prefix='{common_prefix}', width={common_width}, suffix='{common_suffix}'\n")
+        f.write(f"Present SN count (numeric): {len(present_nums)}\n")
+        f.write(f"Expected SN count: {len(expected_nums)}\n")
+        f.write(f"Missing SN count: {len(missing_nums)}\n")
+        f.write("\n")
+
+        if not missing_nums:
+            f.write("SN為正常連續\n")
+        else:
+            f.write("Missing SN (by range):\n")
+            for line in _format_missing_ranges(missing_nums, common_prefix, common_width, common_suffix):
+                f.write(f"- {line}\n")
+
+            f.write("\n")
+            f.write("Missing SN (all):\n")
+            for n in missing_nums:
+                if common_width > 0:
+                    f.write(f"{common_prefix}{n:0{common_width}d}{common_suffix}\n")
+                else:
+                    f.write(f"{common_prefix}{n}{common_suffix}\n")
+
+    return path
+
+
 def _outfiles_dir_for(base_dir: str) -> Path:
     base = Path(base_dir) if base_dir else Path(DEFAULT_DIR)
     return base / "outfiles"
@@ -826,6 +963,16 @@ def run_gui() -> int:
                 all_csv_path = out_dir / f"{pn_product_prefix}all_sn_in_order.csv"
                 actual_all_csv = self._sn_csv.write_csv(records, all_csv_path)
                 self._sn_csv.generate_reports_from_sn_in_order_csv(actual_all_csv, out_dir, prefix=pn_product_prefix)
+
+            # SN sequence continuity check (always attempt; based on parsed log records).
+            production_name = (
+                self.production_name_input.text().strip()
+                or self.production_name_input.placeholderText().strip()
+                or "UNKNOWN"
+            )
+            pn_product_prefix = f"{_safe_name(production_name)}_"
+            raw_source = self.raw_records if self.raw_records else self.records
+            _write_sn_sequence_check(out_dir, pn_product_prefix, log_dir, raw_source)
 
             changed: List[Path] = []
             for p in out_dir.glob("*"):
