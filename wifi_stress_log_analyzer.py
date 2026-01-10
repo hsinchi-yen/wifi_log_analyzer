@@ -224,6 +224,7 @@ def run_gui() -> int:
             self.records: List[LogRecord] = []
             self.raw_records: List[LogRecord] = []
             self._csv_sorter_available = self._try_load_filename_sorter()
+            self._log_dir_user_selected = False
             self.init_ui()
 
         def _try_load_filename_sorter(self) -> bool:
@@ -455,6 +456,8 @@ def run_gui() -> int:
             open_out_btn = QPushButton("Open outfiles")
             open_out_btn.clicked.connect(self.on_open_outfiles)
             open_out_btn.setStyleSheet(self._btn_style_gray())
+            open_out_btn.setEnabled(False)
+            self.open_outfiles_btn = open_out_btn
             report_layout.addWidget(open_out_btn, 0, 2)
 
             self.report_btn = QPushButton("Report")
@@ -466,6 +469,10 @@ def run_gui() -> int:
             return report_group
 
         def on_open_outfiles(self):
+            if not self._log_dir_user_selected:
+                QMessageBox.information(self, "Open outfiles", "Please select Log Folder first.")
+                return
+
             log_dir = self.log_dir_display.text().strip()
             out_dir = _outfiles_dir_for(log_dir) if log_dir else Path(self.report_dir_display.text().strip() or DEFAULT_DIR)
             try:
@@ -537,6 +544,9 @@ def run_gui() -> int:
             folder = QFileDialog.getExistingDirectory(self, "Select Log Folder", initial_dir)
             if folder:
                 self.log_dir_display.setText(folder)
+                self._log_dir_user_selected = True
+                if hasattr(self, "open_outfiles_btn"):
+                    self.open_outfiles_btn.setEnabled(True)
                 out_dir = _outfiles_dir_for(folder)
                 self.report_dir_display.setText(os.path.normpath(str(out_dir)))
                 self.sn_sort_output_dir.setText(os.path.normpath(str(out_dir)))
@@ -658,6 +668,11 @@ def run_gui() -> int:
             if not log_dir:
                 QMessageBox.warning(self, "Parse", "Please select Log Folder first.")
                 return
+
+            # Successful parse means the log folder is confirmed.
+            self._log_dir_user_selected = True
+            if hasattr(self, "open_outfiles_btn"):
+                self.open_outfiles_btn.setEnabled(True)
 
             QMessageBox.information(
                 self,
