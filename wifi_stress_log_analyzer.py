@@ -227,6 +227,18 @@ def run_gui() -> int:
             self._log_dir_user_selected = False
             self.init_ui()
 
+        def _reset_state_for_new_input(self):
+            self.records = []
+            self.raw_records = []
+
+            self.total_label.setText("Total: 0")
+            self.pass_label.setText("PASS: 0 (0.0%)")
+            self.fail_label.setText("FAIL(+TERM): 0 (0.0%)")
+            self.term_label.setText("TERMINATED: 0 (0.0%)")
+
+            if hasattr(self, "report_csv_btn"):
+                self.report_csv_btn.setEnabled(False)
+
         def _try_load_filename_sorter(self) -> bool:
             # Import lazily so the original UI can still run even if the helper file is missing.
             try:
@@ -282,7 +294,6 @@ def run_gui() -> int:
 
             main_layout.addWidget(self._build_log_analysis_group())
             main_layout.addWidget(self._build_report_group())
-            main_layout.addWidget(self._build_sn_sort_group())
             main_layout.addStretch(1)
 
         def _groupbox_style(self) -> str:
@@ -460,11 +471,12 @@ def run_gui() -> int:
             self.open_outfiles_btn = open_out_btn
             report_layout.addWidget(open_out_btn, 0, 2)
 
-            self.report_btn = QPushButton("Report")
-            self.report_btn.clicked.connect(self.on_report)
-            self.report_btn.setMinimumHeight(38)
-            self.report_btn.setStyleSheet(self._btn_style_green())
-            report_layout.addWidget(self.report_btn, 1, 2)
+            self.report_csv_btn = QPushButton("Report/CSV")
+            self.report_csv_btn.clicked.connect(self.on_report)
+            self.report_csv_btn.setMinimumHeight(38)
+            self.report_csv_btn.setStyleSheet(self._btn_style_green())
+            self.report_csv_btn.setEnabled(False)
+            report_layout.addWidget(self.report_csv_btn, 1, 2)
 
             return report_group
 
@@ -547,9 +559,9 @@ def run_gui() -> int:
                 self._log_dir_user_selected = True
                 if hasattr(self, "open_outfiles_btn"):
                     self.open_outfiles_btn.setEnabled(True)
+                self._reset_state_for_new_input()
                 out_dir = _outfiles_dir_for(folder)
                 self.report_dir_display.setText(os.path.normpath(str(out_dir)))
-                self.sn_sort_output_dir.setText(os.path.normpath(str(out_dir)))
 
         def on_browse_sn_sort_input_dir(self):
             initial_dir = self.sn_sort_input_dir.text().strip() or _default_browse_dir()
@@ -646,6 +658,10 @@ def run_gui() -> int:
 
         def on_parse(self):
             log_dir = self.log_dir_display.text().strip()
+            if not log_dir:
+                QMessageBox.warning(self, "Parse", "Please select Log Folder first.")
+                return
+
             raw = parse_log_directory_raw(log_dir)
             deduped = _dedupe_keep_latest_by_sn(raw)
             self.raw_records = raw
@@ -665,32 +681,17 @@ def run_gui() -> int:
             )
             self.term_label.setText(f"TERMINATED: {term_count} ({_ratio_text(term_count, total)})")
 
-            if not log_dir:
-                QMessageBox.warning(self, "Parse", "Please select Log Folder first.")
-                return
-
             # Successful parse means the log folder is confirmed.
             self._log_dir_user_selected = True
             if hasattr(self, "open_outfiles_btn"):
                 self.open_outfiles_btn.setEnabled(True)
+            if hasattr(self, "report_csv_btn"):
+                self.report_csv_btn.setEnabled(True)
 
             QMessageBox.information(
                 self,
                 "Parse",
                 f"Parse completed.\nTotal: {total}\nPASS: {pass_count}\nFAIL: {fail_count}\nTERMINATED: {term_count}",
-            )
-
-            # One-click flow: after parsing, also generate output files into <Log Folder>\outfiles.
-            try:
-                out_dir, generated_files = self._generate_all_outputs_from_current_state()
-            except Exception as e:
-                QMessageBox.warning(self, "Parse", f"Parsed OK, but failed to generate outputs.\n{e}")
-                return
-
-            QMessageBox.information(
-                self,
-                "Parse",
-                _format_generated_files_message(out_dir, generated_files),
             )
 
         def _generate_all_outputs_from_current_state(self) -> Tuple[Path, List[Path]]:
@@ -827,18 +828,18 @@ def run_gui() -> int:
 
         def on_report(self):
             if not self.records:
-                QMessageBox.warning(self, "Report", "No parsed records. Please click Parse first.")
+                QMessageBox.warning(self, "Report/CSV", "No parsed records. Please click Parse first.")
                 return
 
             try:
                 out_dir, generated_files = self._generate_all_outputs_from_current_state()
             except Exception as e:
-                QMessageBox.critical(self, "Report", f"Failed to generate outputs.\n{e}")
+                QMessageBox.critical(self, "Report/CSV", f"Failed to generate outputs.\n{e}")
                 return
 
             QMessageBox.information(
                 self,
-                "Report",
+                "Report/CSV",
                 _format_generated_files_message(out_dir, generated_files),
             )
 
