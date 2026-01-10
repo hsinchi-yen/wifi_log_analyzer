@@ -169,6 +169,21 @@ def _outfiles_dir_for(base_dir: str) -> Path:
     base = Path(base_dir) if base_dir else Path(DEFAULT_DIR)
     return base / "outfiles"
 
+
+def _format_generated_files_message(out_dir: Path, files: List[Path], max_items: int = 30) -> str:
+    out_dir_text = os.path.normpath(str(out_dir))
+
+    if not files:
+        return f"Outputs generated in outfiles folder.\nOutput: {out_dir_text}"
+
+    files_sorted = sorted(files, key=lambda p: (p.suffix.lower(), p.name.lower()))
+    shown = files_sorted[:max_items]
+    lines = [f"Outputs generated in outfiles folder.", f"Output: {out_dir_text}", "", "Generated/Updated files:"]
+    lines.extend([os.path.normpath(str(p)) for p in shown])
+    if len(files_sorted) > max_items:
+        lines.append(f"... and {len(files_sorted) - max_items} more")
+    return "\n".join(lines)
+
 def run_gui() -> int:
     try:
         from PyQt5.QtCore import Qt
@@ -634,11 +649,18 @@ def run_gui() -> int:
 
             # One-click flow: after parsing, also generate output files into <Log Folder>\outfiles.
             try:
-                self._generate_all_outputs_from_current_state()
+                out_dir, generated_files = self._generate_all_outputs_from_current_state()
             except Exception as e:
                 QMessageBox.warning(self, "Parse", f"Parsed OK, but failed to generate outputs.\n{e}")
+                return
 
-        def _generate_all_outputs_from_current_state(self) -> Path:
+            QMessageBox.information(
+                self,
+                "Parse",
+                _format_generated_files_message(out_dir, generated_files),
+            )
+
+        def _generate_all_outputs_from_current_state(self) -> Tuple[Path, List[Path]]:
             if not self.records:
                 raise ValueError("No parsed records. Please click Parse first.")
 
@@ -649,6 +671,14 @@ def run_gui() -> int:
             out_dir = _outfiles_dir_for(log_dir)
             out_dir.mkdir(parents=True, exist_ok=True)
             self.report_dir_display.setText(os.path.normpath(str(out_dir)))
+
+            pre_mtime: dict[Path, float] = {}
+            for p in out_dir.glob("*"):
+                if p.is_file():
+                    try:
+                        pre_mtime[p] = p.stat().st_mtime
+                    except OSError:
+                        pass
 
             production_name = (
                 self.production_name_input.text().strip()
@@ -747,7 +777,20 @@ def run_gui() -> int:
                 actual_all_csv = self._sn_csv.write_csv(records, all_csv_path)
                 self._sn_csv.generate_reports_from_sn_in_order_csv(actual_all_csv, out_dir, prefix=pn_product_prefix)
 
-            return out_dir
+            changed: List[Path] = []
+            for p in out_dir.glob("*"):
+                if not p.is_file():
+                    continue
+                try:
+                    mtime = p.stat().st_mtime
+                except OSError:
+                    continue
+
+                prev = pre_mtime.get(p)
+                if prev is None or mtime != prev:
+                    changed.append(p)
+
+            return out_dir, changed
 
         def on_report(self):
             if not self.records:
@@ -755,7 +798,7 @@ def run_gui() -> int:
                 return
 
             try:
-                out_dir = self._generate_all_outputs_from_current_state()
+                out_dir, generated_files = self._generate_all_outputs_from_current_state()
             except Exception as e:
                 QMessageBox.critical(self, "Report", f"Failed to generate outputs.\n{e}")
                 return
@@ -763,7 +806,7 @@ def run_gui() -> int:
             QMessageBox.information(
                 self,
                 "Report",
-                "Outputs generated in outfiles folder.\n" f"Output: {os.path.normpath(str(out_dir))}",
+                _format_generated_files_message(out_dir, generated_files),
             )
 
     import sys
