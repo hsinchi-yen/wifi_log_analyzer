@@ -251,19 +251,25 @@ def _write_sn_sequence_check(
         return path
 
     parsed.sort(key=lambda x: x[0])
-    first_dt, first_sn_text, first_prefix, first_num, first_width, first_suffix = parsed[0]
-    last_dt, last_sn_text, last_prefix, last_num, last_width, last_suffix = parsed[-1]
+    first_dt, first_sn_text, first_prefix, _, _, first_suffix = parsed[0]
+    last_dt, last_sn_text, last_prefix, _, _, last_suffix = parsed[-1]
 
     common_prefix = first_prefix if all(p[2] == first_prefix for p in parsed) else ""
     common_suffix = first_suffix if all(p[5] == first_suffix for p in parsed) else ""
     common_width = max((p[4] for p in parsed), default=0)
 
-    start_num = first_num
-    end_num = last_num
-    if start_num > end_num:
-        start_num, end_num = end_num, start_num
-        first_dt, last_dt = last_dt, first_dt
-        first_sn_text, last_sn_text = last_sn_text, first_sn_text
+    nums_all = [p[3] for p in parsed]
+    start_num = min(nums_all)
+    end_num = max(nums_all)
+
+    # For reference, pick the earliest record time for min/max numeric SN.
+    min_dt = min((p[0] for p in parsed if p[3] == start_num), default=first_dt)
+    max_dt = min((p[0] for p in parsed if p[3] == end_num), default=last_dt)
+
+    def _fmt_sn(n: int) -> str:
+        if common_width > 0:
+            return f"{common_prefix}{n:0{common_width}d}{common_suffix}"
+        return f"{common_prefix}{n}{common_suffix}"
 
     present_nums = {p[3] for p in parsed}
     expected_nums = list(range(start_num, end_num + 1))
@@ -276,7 +282,9 @@ def _write_sn_sequence_check(
         f.write("\n")
         f.write(f"First Record: {first_dt.strftime('%Y-%m-%d %H:%M:%S')}  SN={first_sn_text}\n")
         f.write(f"Last Record : {last_dt.strftime('%Y-%m-%d %H:%M:%S')}  SN={last_sn_text}\n")
-        f.write(f"Range: {start_num} ~ {end_num}\n")
+        f.write(f"Min SN (numeric): {min_dt.strftime('%Y-%m-%d %H:%M:%S')}  SN={_fmt_sn(start_num)}\n")
+        f.write(f"Max SN (numeric): {max_dt.strftime('%Y-%m-%d %H:%M:%S')}  SN={_fmt_sn(end_num)}\n")
+        f.write(f"Range (min~max numeric): {start_num} ~ {end_num}\n")
         if common_prefix or common_suffix or common_width:
             f.write(f"SN Format: prefix='{common_prefix}', width={common_width}, suffix='{common_suffix}'\n")
         f.write(f"Present SN count (numeric): {len(present_nums)}\n")
