@@ -237,7 +237,8 @@ def run_gui() -> int:
             self.term_label.setText("TERMINATED: 0 (0.0%)")
 
             if hasattr(self, "report_csv_btn"):
-                self.report_csv_btn.setEnabled(False)
+                # One-click flow: allow Report/CSV immediately after selecting Log Folder.
+                self.report_csv_btn.setEnabled(bool(self._log_dir_user_selected))
 
         def _try_load_filename_sorter(self) -> bool:
             # Import lazily so the original UI can still run even if the helper file is missing.
@@ -560,6 +561,8 @@ def run_gui() -> int:
                 if hasattr(self, "open_outfiles_btn"):
                     self.open_outfiles_btn.setEnabled(True)
                 self._reset_state_for_new_input()
+                if hasattr(self, "report_csv_btn"):
+                    self.report_csv_btn.setEnabled(True)
                 out_dir = _outfiles_dir_for(folder)
                 self.report_dir_display.setText(os.path.normpath(str(out_dir)))
 
@@ -827,9 +830,36 @@ def run_gui() -> int:
             return out_dir, changed
 
         def on_report(self):
-            if not self.records:
-                QMessageBox.warning(self, "Report/CSV", "No parsed records. Please click Parse first.")
+            log_dir = self.log_dir_display.text().strip()
+            if not log_dir:
+                QMessageBox.warning(self, "Report/CSV", "Please select Log Folder first.")
                 return
+
+            # One-click: auto-parse before generating outputs.
+            raw = parse_log_directory_raw(log_dir)
+            deduped = _dedupe_keep_latest_by_sn(raw)
+            self.raw_records = raw
+            self.records = deduped
+
+            pass_count = sum(1 for r in deduped if r.result == "PASS")
+            fail_count = sum(1 for r in deduped if r.result == "FAIL")
+            term_count = sum(1 for r in deduped if r.result == "TERMINATED")
+            total = pass_count + fail_count + term_count
+
+            fail_including_terminated = fail_count + term_count
+            self.total_label.setText(f"Total: {total}")
+            self.pass_label.setText(f"PASS: {pass_count} ({_ratio_text(pass_count, total)})")
+            self.fail_label.setText(
+                f"FAIL(+TERM): {fail_including_terminated} ({_ratio_text(fail_including_terminated, total)})"
+            )
+            self.term_label.setText(f"TERMINATED: {term_count} ({_ratio_text(term_count, total)})")
+
+            # Confirm log folder state.
+            self._log_dir_user_selected = True
+            if hasattr(self, "open_outfiles_btn"):
+                self.open_outfiles_btn.setEnabled(True)
+            if hasattr(self, "report_csv_btn"):
+                self.report_csv_btn.setEnabled(True)
 
             try:
                 out_dir, generated_files = self._generate_all_outputs_from_current_state()
