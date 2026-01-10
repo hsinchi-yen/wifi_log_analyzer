@@ -881,11 +881,11 @@ def run_gui() -> int:
                 return
 
             summary_text = (
-                "Summary\n"
-                f"Total: {total}\n"
-                f"PASS: {pass_count} ({_ratio_text(pass_count, total)})\n"
-                f"FAIL(+TERM): {fail_including_terminated} ({_ratio_text(fail_including_terminated, total)})\n"
-                f"TERMINATED: {term_count} ({_ratio_text(term_count, total)})"
+                "Summary: "
+                f"Total={total} | "
+                f"PASS={pass_count} ({_ratio_text(pass_count, total)}) | "
+                f"FAIL(+TERM)={fail_including_terminated} ({_ratio_text(fail_including_terminated, total)}) | "
+                f"TERMINATED={term_count} ({_ratio_text(term_count, total)})"
             )
 
             QMessageBox.information(
