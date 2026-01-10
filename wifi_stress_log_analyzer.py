@@ -170,15 +170,28 @@ def _outfiles_dir_for(base_dir: str) -> Path:
     return base / "outfiles"
 
 
-def _format_generated_files_message(out_dir: Path, files: List[Path], max_items: int = 30) -> str:
+def _format_generated_files_message(
+    out_dir: Path,
+    files: List[Path],
+    summary_text: str = "",
+    max_items: int = 30,
+) -> str:
     out_dir_text = os.path.normpath(str(out_dir))
 
+    summary_text = (summary_text or "").strip()
+
     if not files:
+        if summary_text:
+            return f"{summary_text}\n\nOutputs generated in outfiles folder.\nOutput: {out_dir_text}"
         return f"Outputs generated in outfiles folder.\nOutput: {out_dir_text}"
 
     files_sorted = sorted(files, key=lambda p: (p.suffix.lower(), p.name.lower()))
     shown = files_sorted[:max_items]
-    lines = [f"Outputs generated in outfiles folder.", f"Output: {out_dir_text}", "", "Generated/Updated files:"]
+    lines: List[str] = []
+    if summary_text:
+        lines.extend([summary_text, ""])
+
+    lines.extend([f"Outputs generated in outfiles folder.", f"Output: {out_dir_text}", "", "Generated/Updated files:"])
     lines.extend([os.path.normpath(str(p)) for p in shown])
     if len(files_sorted) > max_items:
         lines.append(f"... and {len(files_sorted) - max_items} more")
@@ -867,10 +880,18 @@ def run_gui() -> int:
                 QMessageBox.critical(self, "Report/CSV", f"Failed to generate outputs.\n{e}")
                 return
 
+            summary_text = (
+                "Summary\n"
+                f"Total: {total}\n"
+                f"PASS: {pass_count} ({_ratio_text(pass_count, total)})\n"
+                f"FAIL(+TERM): {fail_including_terminated} ({_ratio_text(fail_including_terminated, total)})\n"
+                f"TERMINATED: {term_count} ({_ratio_text(term_count, total)})"
+            )
+
             QMessageBox.information(
                 self,
                 "Report/CSV",
-                _format_generated_files_message(out_dir, generated_files),
+                _format_generated_files_message(out_dir, generated_files, summary_text=summary_text),
             )
 
     import sys
