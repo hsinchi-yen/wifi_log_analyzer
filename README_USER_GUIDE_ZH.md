@@ -6,6 +6,16 @@
 
 目標：用最短時間判斷「是否少 log（缺號/漏檔）」以及「是否有異常結果（FAIL/TERMINATED）」並輸出可回報附件。
 
+### 快速 Checklist（貼機台旁）
+
+| 你想確認的問題 | 打開哪個檔 | 看哪一行/欄位 | 怎麼判讀 | 下一步 |
+|---|---|---|---|---|
+| 是否少 log / 漏檔 / 跳號 | `{PN_}sn_sequence_check.txt` | `Missing SN count`、`Missing SN (by range)` | `Missing SN count > 0` 代表在 SN 數值 min~max 範圍內缺號 | 回到 Log Folder 搜尋缺的 SN（例：`SN0123`），確認是否缺檔或被放到別處 |
+| TERMINATED 是否偏高 | `wifi_stress_yield_*.txt` | `TERMINATED Count`、`TERMINATED Rate` | 比例突然升高通常代表流程中斷、DUT 掉線、station 資源不足等 | 用 `wifi_stress_report_*.csv` 篩 `Result=TERMINATED` 找到時間區間，對照 station 狀態 |
+| FAIL 是否偏高（注意口徑） | `wifi_stress_yield_*.txt` | `FAIL Count`、`(FAIL-only)` | `FAIL Count = FAIL + TERMINATED`；要看純 FAIL 用 `(FAIL-only)` | 用 `wifi_stress_report_*.csv` 篩 `Result=FAIL` 找對應檔名/時間 |
+| 某 SN 是否重測、多次結果 | `wifi_stress_yield_*.txt` | `Retest Details (grouped by SN)` | 同 SN 多筆會列出 `PASS/FAIL/TERMINATED@時間` 序列 | 若需定位原始檔名，去 `wifi_stress_report_*.csv` 查該 SN |
+| 某些 log 沒被工具讀到 | （無） | — | 通常是檔名格式不符 / RESULT 不支援 / 含 dummy 被排除 | 檢查第 3 章「檔名格式要求」與 dummy 規則 |
+
 ### A) 一鍵產出所有報表（建議每次都用這個）
 1. 開啟 UI → `Log Folder` 點 `Browse` → 選擇 log 資料夾
 2. 直接按 `Report/CSV`
