@@ -186,8 +186,8 @@ def _format_generated_files_message(out_dir: Path, files: List[Path], max_items:
 
 def run_gui() -> int:
     try:
-        from PyQt5.QtCore import Qt
-        from PyQt5.QtGui import QFont
+        from PyQt5.QtCore import Qt, QUrl
+        from PyQt5.QtGui import QDesktopServices, QFont
         from PyQt5.QtWidgets import (
             QApplication,
             QGridLayout,
@@ -452,6 +452,11 @@ def run_gui() -> int:
             self.report_dir_display.setMinimumHeight(32)
             report_layout.addWidget(self.report_dir_display, 0, 1)
 
+            open_out_btn = QPushButton("Open outfiles")
+            open_out_btn.clicked.connect(self.on_open_outfiles)
+            open_out_btn.setStyleSheet(self._btn_style_gray())
+            report_layout.addWidget(open_out_btn, 0, 2)
+
             self.report_btn = QPushButton("Report")
             self.report_btn.clicked.connect(self.on_report)
             self.report_btn.setMinimumHeight(38)
@@ -459,6 +464,19 @@ def run_gui() -> int:
             report_layout.addWidget(self.report_btn, 1, 2)
 
             return report_group
+
+        def on_open_outfiles(self):
+            log_dir = self.log_dir_display.text().strip()
+            out_dir = _outfiles_dir_for(log_dir) if log_dir else Path(self.report_dir_display.text().strip() or DEFAULT_DIR)
+            try:
+                out_dir.mkdir(parents=True, exist_ok=True)
+            except OSError as e:
+                QMessageBox.warning(self, "Open outfiles", f"Failed to create/open outfiles folder.\n{e}")
+                return
+
+            url = QUrl.fromLocalFile(str(out_dir.resolve()))
+            if not QDesktopServices.openUrl(url):
+                QMessageBox.warning(self, "Open outfiles", f"Failed to open folder:\n{os.path.normpath(str(out_dir))}")
 
         def _build_sn_sort_group(self):
             group = QGroupBox("Filename Sort to CSV (SN in order)")
