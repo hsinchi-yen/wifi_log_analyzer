@@ -342,6 +342,62 @@ def _format_generated_files_message(
         lines.append(f"... and {len(files_sorted) - max_items} more")
     return "\n".join(lines)
 
+
+def _write_sn_attempt_summary_csv(
+    out_dir: Path,
+    records: List[LogRecord],
+    production_name: str,
+    safe_product_name: str,
+    ts: str,
+) -> Path:
+    """Write per-SN attempt statistics CSV.
+
+    Output columns:
+            SN, Attempts, Retest, Terminated, Result, Final Result
+
+    Notes:
+      - SN is stored in LogRecord.mac.
+            - Result: if any attempt PASS => PASS; else if any FAIL => FAIL; else TERMINATED.
+            - Final result is the last attempt by datetime.
+      - Retest = Attempts - 1.
+    """
+
+    path = out_dir / f"wifi_stress_sn_summary_{safe_product_name}_{ts}.csv"
+
+    by_sn: dict[str, List[LogRecord]] = {}
+    for r in records:
+        by_sn.setdefault(r.mac, []).append(r)
+
+    rows: List[Tuple[str, int, int, int, str, str]] = []
+    for sn, items in by_sn.items():
+        items_sorted = sorted(items, key=lambda x: x.dt)
+        attempts = len(items_sorted)
+        retest = max(0, attempts - 1)
+        terminated = sum(1 for i in items_sorted if i.result == "TERMINATED")
+        final_result = items_sorted[-1].result if items_sorted else "UNKNOWN"
+
+        result_set = {i.result for i in items_sorted}
+        if "PASS" in result_set:
+            overall_result = "PASS"
+        elif "FAIL" in result_set:
+            overall_result = "FAIL"
+        elif "TERMINATED" in result_set:
+            overall_result = "TERMINATED"
+        else:
+            overall_result = "UNKNOWN"
+
+        rows.append((sn, attempts, retest, terminated, overall_result, final_result))
+
+    rows.sort(key=lambda x: x[0])
+
+    with open(path, "w", newline="", encoding="utf-8-sig") as f:
+        w = csv.writer(f)
+        w.writerow(["Product", "SN", "Attempts", "Retest", "Terminated", "Result", "Final Result"])
+        for sn, attempts, retest, terminated, overall_result, final_result in rows:
+            w.writerow([production_name, sn, attempts, retest, terminated, overall_result, final_result])
+
+    return path
+
 def run_gui() -> int:
     try:
         from PyQt5.QtCore import Qt, QUrl
@@ -637,6 +693,13 @@ def run_gui() -> int:
             self.report_csv_btn.setEnabled(False)
             report_layout.addWidget(self.report_csv_btn, 1, 2)
 
+            self.sn_summary_btn = QPushButton("SN Summary CSV")
+            self.sn_summary_btn.clicked.connect(self.on_export_sn_summary_csv)
+            self.sn_summary_btn.setMinimumHeight(38)
+            self.sn_summary_btn.setStyleSheet(self._btn_style_purple())
+            self.sn_summary_btn.setEnabled(False)
+            report_layout.addWidget(self.sn_summary_btn, 1, 1)
+
             return report_group
 
         def on_open_outfiles(self):
@@ -721,6 +784,8 @@ def run_gui() -> int:
                 self._reset_state_for_new_input()
                 if hasattr(self, "report_csv_btn"):
                     self.report_csv_btn.setEnabled(True)
+                if hasattr(self, "sn_summary_btn"):
+                    self.sn_summary_btn.setEnabled(True)
                 out_dir = _outfiles_dir_for(folder)
                 self.report_dir_display.setText(os.path.normpath(str(out_dir)))
 
@@ -848,6 +913,8 @@ def run_gui() -> int:
                 self.open_outfiles_btn.setEnabled(True)
             if hasattr(self, "report_csv_btn"):
                 self.report_csv_btn.setEnabled(True)
+            if hasattr(self, "sn_summary_btn"):
+                self.sn_summary_btn.setEnabled(True)
 
             QMessageBox.information(
                 self,
@@ -891,6 +958,10 @@ def run_gui() -> int:
                 w.writerow(["Product", "Date", "Time", "SN", "MAC", "Result", "Filename"])
                 for r in sorted(self.records, key=lambda x: x.dt):
                     w.writerow([production_name, r.test_date, r.test_time, r.mac, r.serial, r.result, r.filename])
+
+            # Per-SN attempt statistics CSV.
+            raw_source_for_stats = self.raw_records if self.raw_records else self.records
+            _write_sn_attempt_summary_csv(out_dir, raw_source_for_stats, production_name, safe_name, ts)
 
             total = len(self.records)
             pass_count = sum(1 for r in self.records if r.result == "PASS")
@@ -1028,6 +1099,8 @@ def run_gui() -> int:
                 self.open_outfiles_btn.setEnabled(True)
             if hasattr(self, "report_csv_btn"):
                 self.report_csv_btn.setEnabled(True)
+            if hasattr(self, "sn_summary_btn"):
+                self.sn_summary_btn.setEnabled(True)
 
             try:
                 out_dir, generated_files = self._generate_all_outputs_from_current_state()
@@ -1047,6 +1120,66 @@ def run_gui() -> int:
                 self,
                 "Report/CSV",
                 _format_generated_files_message(out_dir, generated_files, summary_text=summary_text),
+            )
+
+        def on_export_sn_summary_csv(self):
+            log_dir = self.log_dir_display.text().strip()
+            if not log_dir:
+                QMessageBox.warning(self, "SN Summary CSV", "Please select Log Folder first.")
+                return
+
+            # Auto-parse (raw) so statistics include all attempts.
+            raw = parse_log_directory_raw(log_dir)
+            deduped = _dedupe_keep_latest_by_sn(raw)
+            self.raw_records = raw
+            self.records = deduped
+
+            pass_count = sum(1 for r in deduped if r.result == "PASS")
+            fail_count = sum(1 for r in deduped if r.result == "FAIL")
+            term_count = sum(1 for r in deduped if r.result == "TERMINATED")
+            total = pass_count + fail_count + term_count
+
+            fail_including_terminated = fail_count + term_count
+            self.total_label.setText(f"Total: {total}")
+            self.pass_label.setText(f"PASS: {pass_count} ({_ratio_text(pass_count, total)})")
+            self.fail_label.setText(
+                f"FAIL(+TERM): {fail_including_terminated} ({_ratio_text(fail_including_terminated, total)})"
+            )
+            self.term_label.setText(f"TERMINATED: {term_count} ({_ratio_text(term_count, total)})")
+
+            self._log_dir_user_selected = True
+            if hasattr(self, "open_outfiles_btn"):
+                self.open_outfiles_btn.setEnabled(True)
+            if hasattr(self, "report_csv_btn"):
+                self.report_csv_btn.setEnabled(True)
+            if hasattr(self, "sn_summary_btn"):
+                self.sn_summary_btn.setEnabled(True)
+
+            out_dir = _outfiles_dir_for(log_dir)
+            try:
+                out_dir.mkdir(parents=True, exist_ok=True)
+            except OSError as e:
+                QMessageBox.critical(self, "SN Summary CSV", f"Failed to create outfiles folder.\n{e}")
+                return
+
+            production_name = (
+                self.production_name_input.text().strip()
+                or self.production_name_input.placeholderText().strip()
+                or "UNKNOWN"
+            )
+            safe_name = _safe_name(production_name)
+            ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+
+            try:
+                out_path = _write_sn_attempt_summary_csv(out_dir, raw, production_name, safe_name, ts)
+            except Exception as e:
+                QMessageBox.critical(self, "SN Summary CSV", f"Failed to write SN summary CSV.\n{e}")
+                return
+
+            QMessageBox.information(
+                self,
+                "SN Summary CSV",
+                "SN summary CSV generated.\n" f"Output: {os.path.normpath(str(out_path))}",
             )
 
     import sys
